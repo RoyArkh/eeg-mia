@@ -233,7 +233,9 @@ def prepare_moabb(moabb_dataset, out_dir, raw_dir, subjects):
     """One .npz per person and day (and run, if a day has several labelled runs)."""
     from functools import partial
     mi = motor_imagery
-    # make MOABB read (and if needed download) the data in raw_dir instead of ~/mne_data
+    # Read (and if needed download) the original files in raw_dir. Without "upstream",
+    # MOABB 1.7 would instead fetch a second copy from its NEMAR mirror into ~/mne_data.
+    os.environ["MOABB_DOWNLOAD_PROVIDER"] = "upstream"
     moabb_dataset.data_path = partial(moabb_dataset.data_path, path=raw_dir)
     event_id = {name: code for name, code in moabb_dataset.event_id.items() if name in mi.EVENT_NAMES}
     mi_start = moabb_dataset.interval[0]
