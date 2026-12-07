@@ -17,8 +17,10 @@ MODELS = ["EEGNet", "ShallowConvNet", "Conv1DModel"]
 # LiRA is not run by default because it trains extra shadow models (64 by default) per target model
 ATTACKS = ["loss", "confidence", "max_confidence", "modified_entropy"]
 
-# training
+# training (a model file can replace OPTIMIZER to DROPOUT with its own TRAINING settings,
+# e.g. the pretrained models: see models/pretrained.py)
 EPOCHS = 50
+OPTIMIZER = "adam"         # "adam" or "adamw"
 BATCH_SIZE = 128
 LEARNING_RATE = 1e-3
 WEIGHT_DECAY = 0.0

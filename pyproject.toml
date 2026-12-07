@@ -10,6 +10,10 @@ dependencies = [
     "pandas",
     "scipy",
     "scikit-learn",
+    "moabb>=1.7.2",
+    "openneuro-py>=2026.9.1",
+    "huggingface-hub>=2.6.0",
+    "safetensors>=0.8.0",
 ]
 
 [dependency-groups]

@@ -19,6 +19,8 @@ from typing import Callable
 import numpy as np
 from sklearn.metrics import roc_auc_score, roc_curve
 
+import time
+
 import config
 from attacks import confidence, lira, loss, max_confidence, modified_entropy
 
@@ -59,14 +61,17 @@ def run_attacks(names, data, options=None):
     """Run each attack in `names` on `data`.
 
     `options` maps an attack name to keyword arguments for its scores(), for example
-    {"lira": {"n_shadows": 16}}. Returns {"n_attack": ..., "<name>_auc": ..., "<name>_tpr": ...}.
+    {"lira": {"n_shadows": 16}}. Returns {"n_attack": ..., "<name>_auc": ..., "<name>_tpr": ...,
+    "<name>_seconds": ...}.
     If an attack cannot score some windows (NaN), they are left out and
     "<name>_n_scored" says how many were scored.
     """
     options = options or {}
     result = {"n_attack": len(data.is_member)}
     for name in names:
+        start = time.perf_counter()
         scores = np.asarray(ATTACKS[name].scores(data, **options.get(name, {})), dtype=np.float64)
+        result[f"{name}_seconds"] = round(time.perf_counter() - start, 2)
         scored = np.isfinite(scores)
         is_member = data.is_member[scored]
         result[f"{name}_auc"] = float(roc_auc_score(is_member, scores[scored]))

@@ -53,6 +53,9 @@ def main():
     print(f"windows: train {result['n_train_windows']}, val {result['n_val_windows']}, "
           f"test {result['n_test_windows']}")
     print(f"parameters: {result['n_params']:,}, epochs run: {result['epochs_run']}")
+    print(f"training: {result['optimizer']}, lr {result['learning_rate']:g}, weight decay "
+          f"{result['weight_decay']:g}, batch {result['batch_size']}, dropout {result['dropout']:g}"
+          + (f", fine-tuned from {result['pretrained']}" if result["pretrained"] else ""))
     print(f"\n{'':8}{'loss':>8}{'acc':>8}")
     for split in pipeline.SPLITS:
         print(f"{split:8}{result[split + '_loss']:8.3f}{result[split + '_acc']:8.3f}")
@@ -63,10 +66,20 @@ def main():
     print(f"\n{'attack':<18}{'AUC':>7}{tpr_label:>18}   ({result['n_attack']} windows)")
     for name in attack_names:
         print(f"{name:<18}{result[name + '_auc']:7.3f}{result[name + '_tpr']:18.3f}")
-    print(f"\ntook {result['seconds']} s")
+    print(f"\n{timing_text(result)}")
 
     recording.save([{**info, **result}], path)
     print(f"saved to {path}")
+
+
+def timing_text(result):
+    text = (f"time: data {result['seconds_data']:.1f} s, model {result['seconds_build']:.1f} s, "
+            f"training {result['seconds_train']:.1f} s ({result['epochs_run']} epochs, "
+            f"{result['seconds_per_epoch']:.2f} s each), evaluation {result['seconds_eval']:.1f} s, "
+            f"attacks {result['seconds_attacks']:.1f} s; total {result['seconds']:.0f} s")
+    if result["peak_gpu_mb"] == result["peak_gpu_mb"]:   # not NaN: ran on CUDA
+        text += f"; peak GPU memory {result['peak_gpu_mb']:,.0f} MB"
+    return text
 
 
 if __name__ == "__main__":

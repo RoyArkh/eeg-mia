@@ -51,6 +51,7 @@ def run_info(experiment, dataset, device, epochs):
         "patience": config.PATIENCE,
         "computer": socket.gethostname(),
         "device": str(device),
+        "gpu": torch.cuda.get_device_name(device) if torch.device(device).type == "cuda" else "",
         "git_commit": git_commit(),
         "python": platform.python_version(),
         "torch": torch.__version__,
@@ -80,5 +81,6 @@ def git_commit():
 
 
 def print_environment(device):
+    gpu = f" ({torch.cuda.get_device_name(device)})" if torch.device(device).type == "cuda" else ""
     print(f"python {platform.python_version()}, torch {torch.__version__}, "
-          f"braindecode {braindecode.__version__}, numpy {np.__version__}, device: {device}")
+          f"braindecode {braindecode.__version__}, numpy {np.__version__}, device: {device}{gpu}")

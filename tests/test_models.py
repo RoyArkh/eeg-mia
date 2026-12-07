@@ -18,14 +18,14 @@ ORIGINAL_SIZES = {
 }
 
 
-@pytest.mark.parametrize("name", models.MODELS)
+@pytest.mark.parametrize("name", ORIGINAL_SIZES)
 def test_models_give_one_logit_per_window(name):
     model = models.build_model(name, n_channels=4, n_times=275, sampling_rate=110, dropout=0.2).eval()
     logits = models.forward_logits(model, torch.randn(8, 4, 275))
     assert logits.shape == (8,)
 
 
-@pytest.mark.parametrize("name", models.MODELS)
+@pytest.mark.parametrize("name", ORIGINAL_SIZES)
 def test_models_match_original_size(name):
     model = models.build_model(name, n_channels=4, n_times=275, sampling_rate=110, dropout=0.2)
     assert models.count_params(model) == ORIGINAL_SIZES[name]

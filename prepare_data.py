@@ -5,6 +5,9 @@ Run once per dataset, on the machine that runs the experiments:
     uv run python prepare_data.py sleepedf                    # downloads ~8 GB from PhysioNet
     uv run python prepare_data.py eegmmidb                    # downloads ~0.8 GB from PhysioNet
     uv run python prepare_data.py tuab --raw /path/to/tuh_eeg_abnormal/v3.0.1/edf
+    uv run python prepare_data.py wbcic                       # MOABB; downloads one 65.6 GB zip
+    uv run python prepare_data.py openbmi                     # MOABB; ~0.6 GB per person and day
+    uv run python prepare_data.py dementia                    # OpenNeuro ds004504; ~2 GB
 
 Add `--subjects 0 1 2` for a quick test with a few participants. Raw downloads go to
 data/raw/<dataset>/ and can be deleted afterwards. The .npz format is described in
@@ -21,7 +24,7 @@ import mne
 import numpy as np
 
 import config
-from datasets import eegmmidb, sleepedf, tuab
+from datasets import dementia, eegmmidb, motor_imagery, sleepedf, tuab
 from datasets.segments import robust_normalize
 
 mne.set_log_level("ERROR")
@@ -180,9 +183,119 @@ def prepare_tuab(out_dir, raw_dir, subjects, split="train"):
     print(f"  done, {skipped} skipped")
 
 
+# ---------------------------------------------------------------- WBCIC-SHU and OpenBMI (MOABB)
+
+def mi_trial_onsets(raw, event_id):
+    """(onset in seconds from the start of `raw`, class name) of every trial.
+
+    MOABB raws carry the trials either as annotations named like the classes or in a
+    stim channel with the codes of `event_id`.
+    """
+    names = {code: name for name, code in event_id.items()}
+    if any(d in event_id for d in raw.annotations.description):
+        events, ids = mne.events_from_annotations(raw, event_id={n: c for n, c in event_id.items()
+                                                                if n in set(raw.annotations.description)})
+    else:
+        events = mne.find_events(raw, shortest_event=1, verbose=False)
+    trials = [((sample - raw.first_samp) / raw.info["sfreq"], names[code])
+              for sample, _, code in events if code in names]
+    return sorted(trials)
+
+
+def pick_channels(raw, wanted):
+    """Names in `raw` of the channels in `wanted` (matched ignoring case), in the order of `wanted`."""
+    by_upper = {ch.upper(): ch for ch in raw.ch_names}
+    missing = [ch for ch in wanted if ch.upper() not in by_upper]
+    if missing:
+        raise ValueError(f"channels {missing} not in the recording")
+    return [by_upper[ch.upper()] for ch in wanted]
+
+
+def mi_recording(raw, event_id, mi_start):
+    """Motor channels (microvolts, 1-40 Hz, 200 Hz) and one label per sample: each trial's
+    4-s motor-imagery period, starting `mi_start` seconds after the cue, gets its class."""
+    mi = motor_imagery
+    fs = raw.info["sfreq"]
+    trials = mi_trial_onsets(raw, event_id)
+    signal = raw.get_data(picks=pick_channels(raw, mi.CHANNELS)) * 1e6
+    signal = mne.filter.filter_data(signal, fs, *mi.FILTER)
+    signal = mne.filter.resample(signal, up=mi.SAMPLING_RATE, down=fs)
+    labels = np.full(signal.shape[1], -1, dtype=np.int8)
+    window = mi.WINDOW_SECONDS * mi.SAMPLING_RATE
+    for onset, name in trials:
+        begin = int(round((onset + mi_start) * mi.SAMPLING_RATE))
+        if begin >= 0 and begin + window <= len(labels):
+            labels[begin:begin + window] = mi.EVENT_NAMES[name]
+    return signal, labels, len(trials)
+
+
+def prepare_moabb(moabb_dataset, out_dir, raw_dir, subjects):
+    """One .npz per person and day (and run, if a day has several labelled runs)."""
+    from functools import partial
+    mi = motor_imagery
+    # make MOABB read (and if needed download) the data in raw_dir instead of ~/mne_data
+    moabb_dataset.data_path = partial(moabb_dataset.data_path, path=raw_dir)
+    event_id = {name: code for name, code in moabb_dataset.event_id.items() if name in mi.EVENT_NAMES}
+    mi_start = moabb_dataset.interval[0]
+    subjects = subjects if subjects is not None else moabb_dataset.subject_list
+    os.makedirs(raw_dir, exist_ok=True)
+    for subject in subjects:
+        sessions = moabb_dataset.get_data([subject])[subject]
+        summary = []
+        for day, session in enumerate(sorted(sessions), 1):
+            for run in sorted(sessions[session]):
+                signal, labels, n_trials = mi_recording(sessions[session][run], event_id, mi_start)
+                n_windows = int((labels >= 0).sum()) // (mi.WINDOW_SECONDS * mi.SAMPLING_RATE)
+                save(out_dir, f"S{subject:03d}_D{day}_R{run}", signal, labels, subject,
+                     float(mi.SAMPLING_RATE), mi.CHANNELS, day=day, run=str(run))
+                summary.append(f"day {day} run {run}: {n_windows}/{n_trials} trials")
+        print(f"  subject {subject:3d}: " + ", ".join(summary))
+
+
+def prepare_wbcic(out_dir, raw_dir, subjects):
+    from moabb.datasets import Yang2025
+    prepare_moabb(Yang2025(paradigm_type="2C"), out_dir, raw_dir, subjects)
+
+
+def prepare_openbmi(out_dir, raw_dir, subjects):
+    from moabb.datasets import Lee2019_MI
+    prepare_moabb(Lee2019_MI(train_run=True, test_run=False), out_dir, raw_dir, subjects)
+
+
+# ---------------------------------------------------------------- ds004504 (Alzheimer's vs healthy)
+
+def prepare_dementia(out_dir, raw_dir, subjects):
+    import pandas as pd
+    root = Path(raw_dir)
+    if not (root / "participants.tsv").exists():
+        import openneuro
+        openneuro.download(dataset="ds004504", target_dir=str(root),
+                           include=["participants.tsv", "derivatives/*"])
+    participants = pd.read_csv(root / "participants.tsv", sep="\t")
+    participants = participants[participants["Group"].isin(dementia.GROUPS)]
+    if subjects is not None:
+        participants = participants[participants["participant_id"].isin([f"sub-{s:03d}" for s in subjects])]
+    print(f"  {len(participants)} people: " + ", ".join(
+        f"{group} {n}" for group, n in participants["Group"].value_counts().items()))
+    for _, person in participants.iterrows():
+        pid = person["participant_id"]
+        path = root / "derivatives" / pid / "eeg" / f"{pid}_task-eyesclosed_eeg.set"
+        raw = mne.io.read_raw_eeglab(path, preload=True)
+        fs = raw.info["sfreq"]
+        signal = raw.get_data(picks="eeg") * 1e6
+        signal = mne.filter.resample(signal, up=dementia.SAMPLING_RATE, down=fs)
+        label = dementia.GROUPS[person["Group"]]
+        labels = np.full(signal.shape[1], label, dtype=np.int8)
+        save(out_dir, pid, signal, labels, int(pid[4:]), float(dementia.SAMPLING_RATE),
+             raw.copy().pick("eeg").ch_names, group=person["Group"], age=person["Age"],
+             sex=person["Gender"], mmse=person["MMSE"])
+        print(f"  {pid}: group {person['Group']}, {signal.shape[1] / dementia.SAMPLING_RATE / 60:.1f} min")
+
+
 # ----------------------------------------------------------------
 
-PREPARE = {"sleepedf": prepare_sleepedf, "eegmmidb": prepare_eegmmidb, "tuab": prepare_tuab}
+PREPARE = {"sleepedf": prepare_sleepedf, "eegmmidb": prepare_eegmmidb, "tuab": prepare_tuab,
+           "wbcic": prepare_wbcic, "openbmi": prepare_openbmi, "dementia": prepare_dementia}
 
 
 def main():

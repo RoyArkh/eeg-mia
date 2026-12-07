@@ -15,9 +15,11 @@ The dataset, the models and the attacks can each be chosen from the command
 line. Each one lives in its own file:
 
 ```
-datasets/   mobi.py  sleepedf.py  eegmmidb.py  tuab.py  (segments.py: shared code of the last three)
+datasets/   mobi.py  sleepedf.py  eegmmidb.py  tuab.py  wbcic.py  openbmi.py  dementia.py
+            (segments.py: shared code of all but MoBI; motor_imagery.py: shared by wbcic and openbmi)
 models/     eegnet.py  shallow_convnet.py  conv1d.py  eegnet2tl.py  tidnet.py
-            eeg_inception.py  test_network.py
+            eeg_inception.py  test_network.py  deep4net.py  cbramod.py  labram.py
+            (pretrained.py: shared by the two pretrained models)
 attacks/    loss.py  confidence.py  max_confidence.py  modified_entropy.py  lira.py
 ```
 
@@ -41,7 +43,7 @@ result can be traced to the same environment.
 ## Check that everything works
 
 ```bash
-uv run pytest                    # about 10 seconds
+uv run pytest                    # about 40 seconds
 ```
 
 The tests check that:
@@ -56,7 +58,14 @@ The tests check that:
   a binary model), while max confidence does not,
 - LiRA beats the loss attack on made-up data where it should,
 - one short training run with every attack (LiRA with 6 shadow models) works end
-  to end, and results files are named and written correctly.
+  to end, and results files are named and written correctly,
+- the new datasets (on made-up recordings): one window per motor-imagery trial,
+  every split has trials from every day, the dementia split keeps each person in
+  one split, microvolt windows undo the normalization,
+- Deep4Net, CBraMod and LaBraM give one logit; the pretrained models refuse data
+  that is not 200 Hz, fine-tuning keeps the pretrained weights and draws a new head,
+  and every run records its timings. Loading the real pretrained weights is tested
+  only with `EEG_MIA_NETWORK_TESTS=1 uv run pytest` (it downloads them).
 
 ## Run
 
@@ -85,8 +94,8 @@ uv run python run_participant_sweep.py --models all --attacks all --stride 1
 
 | flag | choices | default |
 |---|---|---|
-| `--dataset` | `mobi`, `sleepedf`, `eegmmidb`, `tuab` | `mobi` |
-| `--model` / `--models` | `EEGNet`, `ShallowConvNet`, `Conv1DModel`, `EEGNet2TL`, `TIDNet`, `EEGInception`, `TestNetwork` (sweep also: `all`) | single: `EEGNet`; sweep: `EEGNet ShallowConvNet Conv1DModel` |
+| `--dataset` | `mobi`, `sleepedf`, `eegmmidb`, `tuab`, `wbcic`, `openbmi`, `dementia` | `mobi` |
+| `--model` / `--models` | `EEGNet`, `ShallowConvNet`, `Conv1DModel`, `EEGNet2TL`, `TIDNet`, `EEGInception`, `TestNetwork`, `Deep4Net`, `CBraMod`, `LaBraM` (sweep also: `all`) | single: `EEGNet`; sweep: `EEGNet ShallowConvNet Conv1DModel` |
 | `--attacks` | `loss`, `confidence`, `max_confidence`, `modified_entropy`, `lira`, or `all` | all but `lira` |
 | `--stride` | window stride in samples (see below) | 275 |
 | `--epochs` | maximum training epochs (early stopping on val loss) | 50 |
@@ -149,6 +158,61 @@ It prints hours, usable minutes per label, windows per split, channel amplitude
 in microvolts, the share of clipped samples, and recordings that look unusual.
 Per-recording numbers go to `results/data_report_<dataset>-stride<N>.csv`.
 
+## WBCIC-SHU, OpenBMI, dementia; Deep4Net, CBraMod, LaBraM
+
+Added in December 2026: two motor-imagery datasets with several days per person, a
+clinical dataset, a deeper CNN and two pretrained EEG foundation models.
+
+| | `wbcic` | `openbmi` | `dementia` |
+|---|---|---|---|
+| data | WBCIC-SHU (Yang et al. 2025): 51 people x 3 days x 200 trials | OpenBMI (Lee et al. 2019): 54 people x 2 days x 100 trials (offline phase) | ds004504 (Miltiadous et al. 2023): 36 with Alzheimer's, 29 healthy, ~13 min eyes-closed rest each |
+| binary task | imagined left (0) vs right (1) hand | same | healthy (0) vs Alzheimer's (1); frontotemporal dementia left out |
+| channels | 16 motor channels (FC3...CP6), 1-40 Hz, 200 Hz | same 16 | all 19 (10-20), the authors' cleaned recordings, 200 Hz |
+| window | the 4-s imagery period of a trial (800 samples): one window per trial, so no overlap | same | 4 s (800); `--stride 800` = no overlap (default), `400` = 50% |
+| members / non-members | each day cut into 2-min blocks, 70/15/15 to train/val/test: every split has trials from every day | same | **split by person** (as TUAB): members are training patients |
+| default sweep counts | 2 5 10 25 51 | 2 5 10 25 54 | 20 30 45 65 |
+| download | MOABB `Yang2025`: one 65.6 GB zip | MOABB `Lee2019_MI`: ~0.6 GB per person and day | OpenNeuro, 2.7 GB |
+
+The data is at 200 Hz because the pretrained models need it. Conv1DModel cannot run on
+`dementia` (19 channels; it needs a count that divides 32).
+
+| model | what it is | training |
+|---|---|---|
+| `Deep4Net` | DeepConvNet (Schirrmeister et al. 2017), braindecode defaults; ~0.3M parameters | from scratch, like the other CNNs (Adam, lr 1e-3, batch 128, dropout 0.2) |
+| `CBraMod` | criss-cross transformer (Wang et al. 2025), pretrained on the TUH corpus; ~4.9M | **fine-tuned**: pretrained weights + new 1-logit head, all layers trained; AdamW, lr 1e-4, weight decay 0.05, batch 64 |
+| `LaBraM` | LaBraM-Base (Jiang et al. 2024), pretrained on ~2,500 h of EEG; ~5.8M | fine-tuned, same settings |
+
+The pretrained models take 200 Hz windows of whole seconds, in microvolts (the dataset
+gives them microvolts, the model divides by 100, as in pretraining), so they only run on
+`wbcic`, `openbmi` and `dementia`. The weights come from the Hugging Face Hub
+(`braindecode/cbramod-pretrained`, `braindecode/labram-pretrained`) on first use and
+are cached in `~/.cache/huggingface`. LiRA's shadow models are fine-tuned from the same
+weights. Every results row records the training settings (`optimizer`, `learning_rate`,
+`batch_size`, `pretrained`, ...). Do not use CBraMod or LaBraM on TUAB: TUH recordings
+are part of their pretraining data.
+
+**Prepare** (on the workstation; raw data in `data/raw/<dataset>/`):
+
+```bash
+uv run python prepare_data.py dementia     # downloads 2.7 GB from OpenNeuro if not there
+uv run python prepare_data.py openbmi      # downloads ~66 GB through MOABB if not there
+uv run python prepare_data.py wbcic        # downloads and unzips 65.6 GB through MOABB if not there
+uv run python inspect_data.py wbcic
+```
+
+**Timing.** Every results row has `seconds_data`, `seconds_build`, `seconds_train`,
+`seconds_per_epoch`, `seconds_eval`, `seconds_attacks` (and `<attack>_seconds`, e.g.
+LiRA's shadow models), `seconds` (total) and `peak_gpu_mb`; `run_single.py` prints
+them and the sweep prints epochs and seconds per epoch for each run. Before a long sweep,
+
+```bash
+uv run python time_models.py --dataset wbcic                      # about a minute
+uv run python time_models.py --dataset dementia --models Deep4Net CBraMod LaBraM
+```
+
+times a few training steps of each model on the dataset's window shape and estimates
+the time per epoch, per run and per LiRA run on all participants.
+
 ## Sample run commands
 
 All commands run from the `eeg-mia-roya` folder (`~/eeg-mia` on the
@@ -157,7 +221,7 @@ workstation).
 **Quick checks**
 
 ```bash
-uv run pytest                                  # all tests, about 10 s
+uv run pytest                                  # all tests, about 40 s
 uv run python run_single.py --model EEGNet     # one model at stride 275, ~30 s on a laptop CPU
 uv run python run_single.py --help             # every option
 ```
@@ -333,8 +397,9 @@ The original runs (`../mia_bci/experiment1_out/`) give these averages:
 | `inspect_data.py` | data-quality report for a prepared dataset |
 | `models/` | one file per model, each with a `build()` function |
 | `attacks/` | one file per attack, each with a `scores()` function; `__init__.py` runs them and computes AUC and TPR |
-| `train.py` | training loop with early stopping; per-window logits, loss and accuracy |
-| `pipeline.py` | `run_one()`: windows → train → evaluate → attacks, for one model and one participant set; also trains LiRA's shadow models |
+| `train.py` | training loop with early stopping (optimizer and batch size per model); per-window logits, loss and accuracy |
+| `time_models.py` | quick timing of every model on a dataset; estimates time per epoch, run and LiRA run |
+| `pipeline.py` | `run_one()`: windows → train → evaluate → attacks, for one model and one participant set, timing each step; also trains LiRA's shadow models |
 | `recording.py` | results file names and contents |
 | `run_single.py` | one run, printed in detail |
 | `run_participant_sweep.py` | the participant-count experiment |

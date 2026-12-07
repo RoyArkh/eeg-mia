@@ -29,6 +29,11 @@ In "time" and "blocks", windows that would share a sample with a window of anoth
 are dropped (the gap), and members and non-members come from the same people. Each split
 then gets equally many windows of label 0 and 1 (per participant for "time" and "blocks",
 per split for "subject").
+
+Windows come in the normalized units by default. With units="microvolts" (for the
+pretrained models, which expect the units they were pretrained on) each window is
+multiplied back by its recording's channel scale: microvolts, centered on the
+channel's median, still clipped at +-CLIP scales.
 """
 
 import glob
@@ -39,6 +44,7 @@ from dataclasses import dataclass
 import numpy as np
 
 SPLITS = ["train", "val", "test"]
+UNITS = ("normalized", "microvolts")
 TRAIN_FRACTION = 0.70
 VAL_FRACTION = 0.15          # the remaining 15% is test
 MIN_WINDOWS_TO_SPLIT = 8     # recordings with fewer windows go entirely to train
@@ -52,6 +58,7 @@ class Recording:
     signal: np.ndarray       # [channels, time]
     starts: np.ndarray       # start of every usable window
     labels: np.ndarray       # 0/1 label of every usable window
+    scale: np.ndarray = None # per channel, microvolts per normalized unit (scale_uv)
 
 
 def window_starts(labels, window, stride):
@@ -204,7 +211,8 @@ class PreparedDataset:
                 if len(starts) == 0:
                     continue
                 recording = Recording(subject, os.path.basename(path)[:-4],
-                                      npz["signal"].astype(np.float32), starts, window_labels)
+                                      npz["signal"].astype(np.float32), starts, window_labels,
+                                      npz["scale_uv"].astype(np.float32))
             self.recordings.setdefault(subject, []).append(recording)
             self.sampling_rate = fs
         if not self.recordings:
@@ -213,8 +221,14 @@ class PreparedDataset:
         self.n_channels = len(self.channels)
         self.n_times = self.window
 
-    def splits(self, participant_ids, rng):
-        """Balanced train/val/test windows of `participant_ids`, as {split: (X, y)}."""
+    def splits(self, participant_ids, rng, units="normalized"):
+        """Balanced train/val/test windows of `participant_ids`, as {split: (X, y)}.
+
+        `units`: "normalized" or "microvolts" (see the module docstring). The same
+        windows are picked either way.
+        """
+        if units not in UNITS:
+            raise ValueError(f"units must be one of {UNITS}, not {units!r}")
         windows = {split: [] for split in SPLITS}
         if self.split_mode == "subject":
             subject_labels = {sid: self.subject_label(sid) for sid in participant_ids}
@@ -228,7 +242,7 @@ class PreparedDataset:
                 per_subject = self.time_split(sid)
                 for split in SPLITS:
                     windows[split] += balance(per_subject[split], rng)
-        return {split: self.to_arrays(windows[split]) for split in SPLITS}
+        return {split: self.to_arrays(windows[split], units) for split in SPLITS}
 
     def time_split(self, subject_id):
         """{split: [(recording, start, label)]} of one participant, before balancing ("time", "blocks")."""
@@ -263,11 +277,15 @@ class PreparedDataset:
         labels = np.concatenate([rec.labels for rec in self.recordings[subject_id]])
         return int(np.bincount(labels, minlength=2).argmax())
 
-    def to_arrays(self, windows):
+    def to_arrays(self, windows, units="normalized"):
         if not windows:
             return (np.zeros((0, self.n_channels, self.window), dtype=np.float32),
                     np.zeros(0, dtype=np.float32))
-        X = np.stack([rec.signal[:, start:start + self.window] for rec, start, _ in windows])
+        if units == "microvolts":
+            X = np.stack([rec.signal[:, start:start + self.window] * rec.scale[:, None]
+                          for rec, start, _ in windows])
+        else:
+            X = np.stack([rec.signal[:, start:start + self.window] for rec, start, _ in windows])
         y = np.array([label for _, _, label in windows], dtype=np.float32)
         return X.astype(np.float32), y
 

@@ -104,7 +104,8 @@ def main():
             recording.save(rows, path)
             aucs = " ".join(f"{name}={result[name + '_auc']:.3f}" for name in attack_names)
             print(f"[{done}/{total}] n={n} combo={combo_id} {model_name:<15} "
-                  f"test_acc={result['test_acc']:.3f} AUC: {aucs} ({result['seconds']} s)")
+                  f"test_acc={result['test_acc']:.3f} AUC: {aucs} | {result['epochs_run']} epochs x "
+                  f"{result['seconds_per_epoch']:.2f} s, total {result['seconds']:.0f} s")
 
     if not rows:
         print("\nNo successful runs.")
