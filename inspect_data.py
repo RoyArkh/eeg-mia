@@ -7,7 +7,9 @@ Per recording: duration, usable minutes of each label, windows of each label per
 (train/val/test, before balancing), the per-channel amplitude scale in microvolts, and
 the share of clipped samples. Recordings that look unusual are listed at the end: a flat
 or very noisy channel (scale under 1/4 or over 4x the median for that channel), more than
-1% clipped samples, or a participant without val or test windows of one label. Saved to results/data_report_<dataset>-stride<N>.csv.
+1% clipped samples, or a participant without val or test windows of one label. A warning
+is printed if the typical channel scale is not 1-200 microvolts (wrong units when
+preparing: the pretrained models get the data in microvolts). Saved to results/data_report_<dataset>-stride<N>.csv.
 """
 
 import argparse
@@ -78,9 +80,14 @@ def main():
     window_columns = [c for c in report if c.endswith(("_label0", "_label1")) and not c.startswith("minutes")]
     print("windows before balancing: " + ", ".join(f"{c} {report[c].sum()}" for c in window_columns))
     print("channel scale (microvolts, median over recordings): "
-          + ", ".join(f"{c[len('scale_uv_'):]} {report[c].median():.1f}" for c in scale_columns))
+          + ", ".join(f"{c[len('scale_uv_'):]} {report[c].median():.3g}" for c in scale_columns))
     print(f"clipped samples: median {report['clipped_fraction'].median():.4%}, "
           f"max {report['clipped_fraction'].max():.4%}")
+
+    typical_scale = float(np.median(report[scale_columns].to_numpy()))
+    if not 1.0 <= typical_scale <= 200.0:
+        print(f"WARNING: typical channel scale {typical_scale:.3g} microvolts is implausible for EEG; "
+              f"check the units in prepare_data.py")
 
     rng = np.random.default_rng(0)
     splits = dataset.splits(dataset.participants, rng)

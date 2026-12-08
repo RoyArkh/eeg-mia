@@ -211,13 +211,14 @@ def pick_channels(raw, wanted):
     return [by_upper[ch.upper()] for ch in wanted]
 
 
-def mi_recording(raw, event_id, mi_start):
+def mi_recording(raw, event_id, mi_start, to_microvolts=1e6):
     """Motor channels (microvolts, 1-40 Hz, 200 Hz) and one label per sample: each trial's
-    4-s motor-imagery period, starting `mi_start` seconds after the cue, gets its class."""
+    4-s motor-imagery period, starting `mi_start` seconds after the cue, gets its class.
+    `to_microvolts`: factor from the raw's values to microvolts (1e6 when it holds volts)."""
     mi = motor_imagery
     fs = raw.info["sfreq"]
     trials = mi_trial_onsets(raw, event_id)
-    signal = raw.get_data(picks=pick_channels(raw, mi.CHANNELS)) * 1e6
+    signal = raw.get_data(picks=pick_channels(raw, mi.CHANNELS)) * to_microvolts
     signal = mne.filter.filter_data(signal, fs, *mi.FILTER)
     signal = mne.filter.resample(signal, up=mi.SAMPLING_RATE, down=fs)
     labels = np.full(signal.shape[1], -1, dtype=np.int8)
@@ -229,7 +230,7 @@ def mi_recording(raw, event_id, mi_start):
     return signal, labels, len(trials)
 
 
-def prepare_moabb(moabb_dataset, out_dir, raw_dir, subjects):
+def prepare_moabb(moabb_dataset, out_dir, raw_dir, subjects, to_microvolts=1e6):
     """One .npz per person and day (and run, if a day has several labelled runs)."""
     from functools import partial
     mi = motor_imagery
@@ -246,17 +247,22 @@ def prepare_moabb(moabb_dataset, out_dir, raw_dir, subjects):
         summary = []
         for day, session in enumerate(sorted(sessions), 1):
             for run in sorted(sessions[session]):
-                signal, labels, n_trials = mi_recording(sessions[session][run], event_id, mi_start)
+                signal, labels, n_trials = mi_recording(sessions[session][run], event_id, mi_start,
+                                                        to_microvolts)
                 n_windows = int((labels >= 0).sum()) // (mi.WINDOW_SECONDS * mi.SAMPLING_RATE)
                 save(out_dir, f"S{subject:03d}_D{day}_R{run}", signal, labels, subject,
                      float(mi.SAMPLING_RATE), mi.CHANNELS, day=day, run=str(run))
-                summary.append(f"day {day} run {run}: {n_windows}/{n_trials} trials")
+                scale = np.median(np.percentile(signal, 75, axis=1) - np.percentile(signal, 25, axis=1)) / 1.349
+                summary.append(f"day {day} run {run}: {n_windows}/{n_trials} trials, {scale:.1f} uV")
         print(f"  subject {subject:3d}: " + ", ".join(summary))
 
 
 def prepare_wbcic(out_dir, raw_dir, subjects):
     from moabb.datasets import Yang2025
-    prepare_moabb(Yang2025(paradigm_type="2C"), out_dir, raw_dir, subjects)
+    # The BDF files hold microvolts (raw C3/C4 about 40 units, normal for EEG), but MOABB
+    # 1.7 assumes nanovolts and multiplies by 1e-9; 1e9 instead of 1e6 undoes that and
+    # gives microvolts. Checked 2026-12-08: with 1e6 the channels came out at ~0.007 uV.
+    prepare_moabb(Yang2025(paradigm_type="2C"), out_dir, raw_dir, subjects, to_microvolts=1e9)
 
 
 def prepare_openbmi(out_dir, raw_dir, subjects):
