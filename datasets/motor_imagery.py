@@ -12,7 +12,7 @@ dataset) and FC5/FC6.
 A window is the 4 s motor-imagery period of one trial (800 samples), so there is exactly
 one window per trial and no overlap at any stride.
 
-Split: each day is cut into 2-minute blocks that go to train, val and test (70/15/15) in
+Split: each day is cut into 1-minute blocks that go to train, val and test (70/15/15) in
 a random order fixed per day, so every split holds trials from every day and from all
 through each day. Members and non-members are trials of the same people. (With MoBI's
 split, the test trials would be the end of the last day, and the attack could pick up
@@ -38,4 +38,6 @@ class MotorImagery(PreparedDataset):
     label_map = {LEFT: 0, RIGHT: 1}
     split_mode = "blocks"
     time_split_unit = "recording"                 # each day split on its own
-    block = 2 * 60 * SAMPLING_RATE               # 2 minutes
+    block = 60 * SAMPLING_RATE                   # 1 minute (about 6 trials). With 2-minute
+                                                 # blocks an OpenBMI day has only ~10 blocks with
+                                                 # trials, and rounding made the split 61/19/19.

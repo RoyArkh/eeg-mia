@@ -169,7 +169,7 @@ clinical dataset, a deeper CNN and two pretrained EEG foundation models.
 | binary task | imagined left (0) vs right (1) hand | same | healthy (0) vs Alzheimer's (1); frontotemporal dementia left out |
 | channels | 16 motor channels (FC3...CP6), 1-40 Hz, 200 Hz | same 16 | all 19 (10-20), the authors' cleaned recordings, 200 Hz |
 | window | the 4-s imagery period of a trial (800 samples): one window per trial, so no overlap | same | 4 s (800); `--stride 800` = no overlap (default), `400` = 50% |
-| members / non-members | each day cut into 2-min blocks, 70/15/15 to train/val/test: every split has trials from every day | same | **split by person** (as TUAB): members are training patients |
+| members / non-members | each day cut into 1-min blocks, 70/15/15 to train/val/test: every split has trials from every day | same | **split by person** (as TUAB): members are training patients |
 | default sweep counts | 2 5 10 25 51 | 2 5 10 25 54 | 20 30 45 65 |
 | download | MOABB `Yang2025`: one 65.6 GB zip | MOABB `Lee2019_MI`: ~0.6 GB per person and day | OpenNeuro, 2.7 GB |
 
