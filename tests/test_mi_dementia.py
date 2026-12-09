@@ -141,6 +141,23 @@ def test_dementia_splits_by_person(tmp_path):
     assert len(half.recordings[1][0].starts) == 89
 
 
+def test_same_seed_gives_same_person_split_for_every_model(tmp_path):
+    """The sweep gives each model run a generator made from the group's seed, so every model
+    gets the same people in train/val/test; a shared generator would give a new split."""
+    write_fake_dementia(tmp_path)
+    dataset = datasets.load_dataset("dementia", data_dir=str(tmp_path))
+    first = dataset.splits(dataset.participants, np.random.default_rng(7))
+    again = dataset.splits(dataset.participants, np.random.default_rng(7), units="microvolts")
+    for split in first:
+        assert np.array_equal(first[split][1], again[split][1])
+        # same windows (microvolt windows are the normalized ones times a per-channel scale)
+        assert np.array_equal(np.sign(first[split][0]), np.sign(again[split][0]))
+    shared = np.random.default_rng(7)
+    dataset.splits(dataset.participants, shared)
+    second_model = dataset.splits(dataset.participants, shared)
+    assert not all(np.array_equal(first[s][0], second_model[s][0]) for s in first)
+
+
 @pytest.mark.parametrize("model_name", ["Deep4Net", "CBraMod"])
 def test_short_run_on_fake_mi_data_with_timing(tmp_path, model_name):
     write_fake_mi(tmp_path, n_subjects=2, days=2)

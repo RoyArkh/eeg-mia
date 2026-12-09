@@ -3,6 +3,11 @@
 Cobilean et al. Experiment 1, HEALTHINF section 4.2 (Figs 2 and 4). The saved
 train/test gaps also give HEALTHINF Fig 1 (attack AUC vs generalization gap).
 Results are saved as a new file in results/, re-written after every trained model.
+
+All models of one participant group get the same split and the same attack windows: each
+model run gets its own random generator, made from the group's seed. (Before 12-09 the
+models shared one generator in turn, so with the person split (dementia) every model got
+different train/val/test people, and on the other datasets a different balanced subsample.)
 """
 
 import argparse
@@ -94,7 +99,9 @@ def main():
         seed = args.seed + 1000 * n + combo_id
         for model_name in model_names:
             done += 1
-            result = pipeline.run_one(model_name, combo, dataset, attack_names, rng, seed, device, args.epochs,
+            # same generator state for every model of this group -> same split and attack windows
+            result = pipeline.run_one(model_name, combo, dataset, attack_names, np.random.default_rng(seed),
+                                      seed, device, args.epochs,
                                       attack_options={"lira": {"n_shadows": args.shadows}})
             if result is None:
                 print(f"[{done}/{total}] n={n} combo={combo_id} {model_name}: skipped (too few windows)")
