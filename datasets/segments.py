@@ -244,6 +244,30 @@ class PreparedDataset:
                     windows[split] += balance(per_subject[split], rng)
         return {split: self.to_arrays(windows[split], units) for split in SPLITS}
 
+    def person_windows(self, participant_ids, rng, units="normalized"):
+        """Every participant's own balanced train/val/test windows, for person-level attacks.
+
+        Returns a dict of arrays with one entry per window: X, y, person (position of the
+        window's participant in `participant_ids`), part (0 train, 1 val, 2 test: the part
+        of the participant's own split), recording (file name) and start (sample). Only for
+        "time" and "blocks" splits, where each participant's recordings are split in time.
+        Picks the same windows as splits(participant_ids, rng).
+        """
+        if self.split_mode == "subject":
+            raise ValueError(f"{self.name}: person_windows() needs a 'time' or 'blocks' split")
+        windows, person, part = [], [], []
+        for position, sid in enumerate(participant_ids):
+            per_subject = self.time_split(sid)
+            for k, split in enumerate(SPLITS):
+                picked = balance(per_subject[split], rng)
+                windows += picked
+                person += [position] * len(picked)
+                part += [k] * len(picked)
+        X, y = self.to_arrays(windows, units)
+        return {"X": X, "y": y, "person": np.array(person, dtype=int), "part": np.array(part, dtype=int),
+                "recording": np.array([rec.name for rec, _, _ in windows]),
+                "start": np.array([start for _, start, _ in windows], dtype=int)}
+
     def time_split(self, subject_id):
         """{split: [(recording, start, label)]} of one participant, before balancing ("time", "blocks")."""
         per_subject = {split: [] for split in SPLITS}

@@ -213,6 +213,31 @@ uv run python time_models.py --dataset dementia --models Deep4Net CBraMod LaBraM
 times a few training steps of each model on the dataset's window shape and estimates
 the time per epoch, per run and per LiRA run on all participants.
 
+## Person-level membership (`run_person_mia.py`)
+
+Window-level attacks ask "was this window in the training data?". The person-level
+experiment asks "was ANY data of this person in the training data?". Per dataset, a fixed
+pool of 40 people; 64 models of each type, each trained on a different 20 of them (32
+random halves and their opposite halves, so each person is trained on by exactly 32
+models). Each person's recordings keep the dataset's usual train/val/test blocks: a model
+trains on the train blocks of its 20 people and stops early on their val blocks; no model
+ever trains on a test block. Every model is then attacked as the target:
+
+- window level: train vs test windows of its 20 people, the usual attacks
+- person level: its 20 people vs the other 20, one score per person, from the person's
+  train blocks (`person_train_*`) or from their test blocks, which no model saw
+  (`person_test_*`: does the model know the person, not the windows?). Attacks `loss`
+  (mean loss) and `lira` (the other 63 models are the shadow models: no extra training)
+
+Only for datasets split in time or blocks (not dementia or TUAB). Results go to
+`results/person_level/`, including every model's logit on every window of the pool
+(`*_outputs.npz`), so new attacks can be tried without retraining.
+
+```bash
+uv run python run_person_mia.py --dataset openbmi --models EEGNet Deep4Net CBraMod LaBraM
+uv run python run_person_mia.py --dataset eegmmidb --models EEGNet --targets 8 --epochs 3   # quick test
+```
+
 ## Sample run commands
 
 All commands run from the `eeg-mia-roya` folder (`~/eeg-mia` on the
@@ -403,6 +428,7 @@ The original runs (`../mia_bci/experiment1_out/`) give these averages:
 | `recording.py` | results file names and contents |
 | `run_single.py` | one run, printed in detail |
 | `run_participant_sweep.py` | the participant-count experiment |
+| `run_person_mia.py` | person-level membership: 64 models on halves of a 40-person pool, window- and person-level attacks |
 | `summarize.py` | summary tables and correlations; optional comparison with the original CSV |
 | `tests/` | the checks listed above, one file per folder plus an end-to-end test |
 
